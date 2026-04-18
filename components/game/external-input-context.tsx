@@ -75,19 +75,19 @@ export function ExternalInputProvider({ children }: { children: ReactNode }) {
 
   // Mouse fallback methods
   const setMouseCursor = useCallback((x: number, y: number) => {
-  setState(prev => {
-    // ✅ Prevent infinite loop (VERY IMPORTANT)
-    if (prev.x === x && prev.y === y) return prev
-
-    if (prev.inputSource !== "external") return prev
-
-    return {
-      ...prev,
-      x,
-      y,
-    }
-  })
-}, [])
+    setState(prev => {
+      // Don't override external input
+      if (prev.inputSource === "external") return prev
+      // No change
+      if (prev.cursorX === x && prev.cursorY === y) return prev
+      return {
+        ...prev,
+        cursorX: x,
+        cursorY: y,
+        inputSource: "mouse",
+      }
+    })
+  }, [])
 
   const setInternalAccuracy = useCallback((accuracy: number) => {
     internalAccuracyRef.current = accuracy

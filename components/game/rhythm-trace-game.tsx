@@ -1,8 +1,11 @@
 "use client"
 
 import { useState, useCallback, useEffect, useRef } from "react"
+import { Eye, HelpCircle, Play } from "lucide-react"
 import { GameCanvas } from "./game-canvas"
 import { GameHUD } from "./game-hud"
+import { EndScreen } from "./end-screen"
+import { InstructionsScreen } from "./instructions-screen"
 import { useExternalInput } from "./external-input-context"
 import { cn } from "@/lib/utils"
 
@@ -11,42 +14,29 @@ interface Point {
   y: number
 }
 
-// Generate different path types
-const generatePath = (type: "straight" | "curved" | "zigzag"): Point[] => {
+// Single adaptive path: smoothly transitions from gentle sine → sharp zigzag
+const generateAdaptivePath = (): Point[] => {
   const points: Point[] = []
-  const segments = 50
+  const segments = 120
 
-  switch (type) {
-    case "straight":
-      for (let i = 0; i <= segments; i++) {
-        const t = i / segments
-        points.push({
-          x: 0.2 + t * 0.6,
-          y: 0.3 + Math.sin(t * Math.PI * 2) * 0.15,
-        })
-      }
-      break
-    case "curved":
-      for (let i = 0; i <= segments; i++) {
-        const t = i / segments
-        points.push({
-          x: 0.2 + t * 0.6,
-          y: 0.5 + Math.sin(t * Math.PI * 3) * 0.2 * Math.sin(t * Math.PI),
-        })
-      }
-      break
-    case "zigzag":
-      const zigzagCount = 5
-      for (let i = 0; i <= segments; i++) {
-        const t = i / segments
-        const zigzagPhase = (t * zigzagCount) % 1
-        const zigzagY = zigzagPhase < 0.5 ? zigzagPhase * 2 : 2 - zigzagPhase * 2
-        points.push({
-          x: 0.15 + t * 0.7,
-          y: 0.3 + (zigzagY - 0.5) * 0.4,
-        })
-      }
-      break
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments
+    const x = 0.07 + t * 0.86
+
+    // Frequency increases: ~1 cycle at start → ~3.5 at end
+    const phase = 2 * Math.PI * (t + 1.2 * t * t)
+
+    // Amplitude grows slightly along the path
+    const amplitude = 0.12 + t * 0.06
+
+    // Shape blends from smooth sine (start) to sharp triangle/zigzag (end)
+    const sharpness = t * t
+    const sineVal = Math.sin(phase)
+    const clampedSin = Math.max(-1, Math.min(1, sineVal))
+    const triangleVal = (2 / Math.PI) * Math.asin(clampedSin)
+    const shaped = sineVal * (1 - sharpness) + triangleVal * sharpness
+
+    points.push({ x, y: 0.5 + shaped * amplitude })
   }
 
   return points
@@ -76,58 +66,61 @@ export function RhythmTraceGame() {
   const {
     state: inputState,
     setMouseCursor,
+    setExternalCursor,
+    triggerExternalBlink,
     triggerMouseBlink,
     clearBlink,
     isExternalInput,
   } = useExternalInput()
 
- 
-  // ✅ 3. WebSocket
+
+  // ✅ 3. WebSocket — eye tracker sends normalized {x, y} in [0,1]
   useEffect(() => {
     const ws = new WebSocket("ws://localhost:8765")
 
     ws.onmessage = (event) => {
       const data = JSON.parse(event.data)
 
-      console.log("👁 Eye data:", data)
-
       const rect = containerRef.current?.getBoundingClientRect()
 
       if (rect) {
+        // Convert normalized [0,1] coords to pixel coords within the container
         const x = data.x * rect.width
         const y = data.y * rect.height
 
-        setMouseCursor(x, y)
+        setExternalCursor(x, y)
+      }
+
+      // If the eye tracker sends a blink event
+      if (data.blink) {
+        triggerExternalBlink()
       }
     }
 
     return () => ws.close()
-  }, [setMouseCursor])
+  }, [setExternalCursor, triggerExternalBlink])
 
 
-useEffect(() => {
-  if (window.rhythmTraceAPI) {
-    
-  }
-}, [])
 
 
 
   const containerRef = useRef<HTMLDivElement>(null)
-  const [gameState, setGameState] = useState<"menu" | "playing" | "paused">("menu")
-  const [pathType, setPathType] = useState<"straight" | "curved" | "zigzag">("curved")
-  const [level, setLevel] = useState<"Easy" | "Medium" | "Hard">("Easy")
+  const [gameState, setGameState] = useState<"menu" | "instructions" | "playing" | "paused" | "finished">("menu")
+  const gameCompletedRef = useRef(false)
   const [pathPoints, setPathPoints] = useState<Point[]>([])
   const [checkpoints, setCheckpoints] = useState<Point[]>([])
   const [isOnTrack, setIsOnTrack] = useState(true)
-  const [internalAccuracy, setInternalAccuracy] = useState(100)
+  const [internalAccuracy, setInternalAccuracy] = useState(50)
   const [score, setScore] = useState(0)
   const [pathProgress, setPathProgress] = useState(0)
   const [activeCheckpoint, setActiveCheckpoint] = useState<number | null>(null)
   const [shouldBlink, setShouldBlink] = useState(false)
   const [blinkFeedback, setBlinkFeedback] = useState<"good" | "wrong" | "missed" | null>(null)
+  const [blinkStats, setBlinkStats] = useState({ correct: 0, wrong: 0, missed: 0 })
 
   const accuracySamplesRef = useRef<boolean[]>([])
+  const pathProgressRef = useRef(0)
+  const hasReachedPathRef = useRef(false) // true once player first touches the path
 
   
   // Get effective values from external or internal sources
@@ -139,26 +132,28 @@ useEffect(() => {
   // Player position derived from cursor
   const playerPosition = { x: cursorX, y: cursorY }
 
-  // Initialize path
+  // Initialize path once
   useEffect(() => {
-    const points = generatePath(pathType)
+    const points = generateAdaptivePath()
     setPathPoints(points)
-    if (pathType === "zigzag") {
-      setCheckpoints(getZigzagCheckpoints(points))
-    } else {
-      setCheckpoints([])
-    }
-  }, [pathType])
+    setCheckpoints(getZigzagCheckpoints(points))
+  }, [])
 
-  // Calculate distance to path
+  // Calculate distance to path — only searches a window ahead to prevent
+  // backtracking at sharp corners
   const getDistanceToPath = useCallback(
     (posX: number, posY: number, containerWidth: number, containerHeight: number) => {
       if (pathPoints.length === 0) return Infinity
 
-      let minDistance = Infinity
-      let closestIndex = 0
+      const currentIndex = Math.floor(pathProgressRef.current * (pathPoints.length - 1))
+      const searchStart = Math.max(0, currentIndex - 8)
+      const searchEnd = Math.min(pathPoints.length - 1, currentIndex + 25)
 
-      pathPoints.forEach((point, index) => {
+      let minDistance = Infinity
+      let closestIndex = currentIndex
+
+      for (let index = searchStart; index <= searchEnd; index++) {
+        const point = pathPoints[index]
         const pathX = point.x * containerWidth
         const pathY = point.y * containerHeight
         const distance = Math.sqrt(Math.pow(posX - pathX, 2) + Math.pow(posY - pathY, 2))
@@ -166,18 +161,36 @@ useEffect(() => {
           minDistance = distance
           closestIndex = index
         }
-      })
+      }
 
-      setPathProgress(closestIndex / (pathPoints.length - 1))
+      const progress = closestIndex / (pathPoints.length - 1)
+
+      // Only advance the search window when cursor is reasonably close to the path.
+      // Prevents the window from sliding forward while cursor sits far away at game start.
+      // Use a generous 150px so it doesn't stall near sharp end-of-path zigzags.
+      if (minDistance < 150) {
+        pathProgressRef.current = progress
+      }
+
+      // Only show progress bar after player has first reached the path
+      if (hasReachedPathRef.current) {
+        setPathProgress(pathProgressRef.current)
+      }
+
       return minDistance
     },
     [pathPoints]
   )
 
+  // Adaptive difficulty: threshold widens when accuracy is low, tightens when high
+  // At 50% accuracy → 50px, at 100% accuracy → 28px
+  const adaptiveThreshold = Math.round(Math.max(28, Math.min(50, 50 - (effectiveAccuracy - 50) * 0.44)))
+  const checkpointsEnabled = effectiveAccuracy >= 75
+
   // Check proximity to checkpoints
   const checkCheckpointProximity = useCallback(
     (posX: number, posY: number, containerWidth: number, containerHeight: number) => {
-      if (level !== "Hard" || checkpoints.length === 0) return
+      if (!checkpointsEnabled || checkpoints.length === 0) return
 
       checkpoints.forEach((checkpoint, index) => {
         const cpX = checkpoint.x * containerWidth
@@ -192,11 +205,12 @@ useEffect(() => {
           setActiveCheckpoint(null)
           if (shouldBlink) {
             setBlinkFeedback("missed")
+            setBlinkStats((prev) => ({ ...prev, missed: prev.missed + 1 }))
           }
         }
       })
     },
-    [checkpoints, level, activeCheckpoint, shouldBlink]
+    [checkpoints, checkpointsEnabled, activeCheckpoint, shouldBlink]
   )
 
   // Process cursor position updates (from mouse or external)
@@ -205,17 +219,24 @@ useEffect(() => {
 
     const rect = containerRef.current.getBoundingClientRect()
     const distance = getDistanceToPath(cursorX, cursorY, rect.width, rect.height)
-    const threshold = level === "Hard" ? 25 : level === "Medium" ? 35 : 45
+    const threshold = adaptiveThreshold
     const onTrack = distance < threshold
 
     setIsOnTrack(onTrack)
 
-    // Only update internal accuracy if not using external accuracy
-    if (inputState.accuracy === null) {
+    // Mark that player has reached the path — enables progress bar display
+    if (onTrack && !hasReachedPathRef.current) {
+      hasReachedPathRef.current = true
+    }
+
+    // Only update internal accuracy if not using external accuracy,
+    // and only after player has actually reached the path (avoids tanking
+    // accuracy when cursor starts at 0,0 before gameplay begins)
+    if (inputState.accuracy === null && hasReachedPathRef.current) {
       accuracySamplesRef.current.push(onTrack)
 
-      // Keep last 100 samples
-      if (accuracySamplesRef.current.length > 100) {
+      // Keep last 120 samples (rolling window)
+      if (accuracySamplesRef.current.length > 120) {
         accuracySamplesRef.current.shift()
       }
 
@@ -231,7 +252,8 @@ useEffect(() => {
     }
 
     checkCheckpointProximity(cursorX, cursorY, rect.width, rect.height)
-  }, [cursorX, cursorY, gameState, level, getDistanceToPath, checkCheckpointProximity, inputState.accuracy, effectiveAccuracy])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cursorX, cursorY, gameState, getDistanceToPath, checkCheckpointProximity, inputState.accuracy])
 
   // Handle blink events (from external or internal)
   useEffect(() => {
@@ -242,13 +264,24 @@ useEffect(() => {
       setScore((prev) => prev + 500)
       setShouldBlink(false)
       setActiveCheckpoint(null)
-    } else if (level === "Hard") {
+      setBlinkStats((prev) => ({ ...prev, correct: prev.correct + 1 }))
+    } else if (checkpointsEnabled) {
       setBlinkFeedback("wrong")
+      setBlinkStats((prev) => ({ ...prev, wrong: prev.wrong + 1 }))
     }
 
     // Clear blink state after processing
     clearBlink()
-  }, [blinkTriggered, gameState, shouldBlink, level, clearBlink])
+  }, [blinkTriggered, gameState, shouldBlink, checkpointsEnabled, clearBlink])
+
+  // Detect path completion
+  useEffect(() => {
+    if (gameState !== "playing") return
+    if (pathProgress >= 0.98 && !gameCompletedRef.current) {
+      gameCompletedRef.current = true
+      setGameState("finished")
+    }
+  }, [pathProgress, gameState])
 
   // Handle mouse movement (fallback input)
   const handleMouseMove = useCallback(
@@ -271,21 +304,24 @@ useEffect(() => {
   }, [gameState, isExternalInput, triggerMouseBlink])
 
   // Start game
-  const startGame = (selectedLevel: "Easy" | "Medium" | "Hard") => {
-    setLevel(selectedLevel)
-    setPathType(selectedLevel === "Hard" ? "zigzag" : selectedLevel === "Medium" ? "curved" : "straight")
+  const startGame = () => {
     setGameState("playing")
     setScore(0)
-    setInternalAccuracy(100)
+    setInternalAccuracy(50)
     setPathProgress(0)
+    setBlinkStats({ correct: 0, wrong: 0, missed: 0 })
+    gameCompletedRef.current = false
     accuracySamplesRef.current = []
+    pathProgressRef.current = 0
+    hasReachedPathRef.current = false
   }
 
   // Keyboard controls
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setGameState(gameState === "playing" ? "paused" : "menu")
+        if (gameState === "playing") setGameState("paused")
+        else if (gameState === "paused" || gameState === "instructions" || gameState === "finished") setGameState("menu")
       }
       if (e.key === " " && gameState === "playing" && !isExternalInput) {
         triggerMouseBlink()
@@ -299,7 +335,10 @@ useEffect(() => {
   return (
     <div
       ref={containerRef}
-      className="relative w-full h-screen overflow-hidden cursor-none select-none"
+      className={cn(
+        "relative w-full h-screen overflow-hidden select-none",
+        gameState === "playing" ? "cursor-none" : "cursor-default"
+      )}
       onMouseMove={handleMouseMove}
       onClick={handleClick}
     >
@@ -322,13 +361,13 @@ useEffect(() => {
           shouldBlink={shouldBlink}
           blinkFeedback={blinkFeedback}
           score={score}
-          level={level}
+          pathProgress={pathProgress}
         />
       )}
 
       {/* External input indicator */}
       {isExternalInput && gameState === "playing" && (
-        <div className="absolute top-4 left-1/2 -translate-x-1/2 px-4 py-2 bg-neon-green/20 border border-neon-green/50 rounded-lg z-30">
+        <div className="absolute top-4 left-1/2 -translate-x-1/2 px-4 py-2 glass-panel rounded-lg z-30 border border-neon-green/20">
           <span className="text-xs font-mono text-neon-green uppercase tracking-wider">
             External Input Active
           </span>
@@ -337,72 +376,95 @@ useEffect(() => {
 
       {/* Menu screen */}
       {gameState === "menu" && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center bg-background/90 backdrop-blur-md z-20">
+        <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/50 backdrop-blur-xl z-20">
           <div className="flex flex-col items-center gap-8">
+
+            {/* Eye icon */}
+            <div className="relative">
+              <div className="glass-panel p-5 rounded-full border border-neon-cyan/20">
+                <Eye className="w-12 h-12 text-neon-cyan animate-pulse-glow" />
+              </div>
+              <div className="absolute inset-0 rounded-full animate-ping opacity-20 border-2 border-neon-cyan" />
+            </div>
+
+            {/* Title */}
             <div className="flex flex-col items-center gap-2">
               <h1 className="text-6xl font-mono font-bold text-neon-cyan animate-pulse-glow">
                 RHYTHM TRACE
               </h1>
-              <p className="text-lg font-mono text-muted-foreground">
-                Follow the path with your cursor
+              <p className="text-lg font-mono text-muted-foreground uppercase tracking-widest">
+                Follow the rhythm with your eyes
               </p>
             </div>
 
-            <div className="flex flex-col gap-4">
-              {(["Easy", "Medium", "Hard"] as const).map((lvl) => (
-                <button
-                  key={lvl}
-                  onClick={() => startGame(lvl)}
-                  className={cn(
-                    "px-8 py-4 rounded-xl font-mono font-bold text-lg uppercase tracking-wider",
-                    "transition-all duration-300 cursor-pointer pointer-events-auto",
-                    "border-2",
-                    lvl === "Easy" &&
-                      "bg-neon-green/10 text-neon-green border-neon-green/50 hover:bg-neon-green/20 hover:shadow-[0_0_30px_rgba(0,255,136,0.5)]",
-                    lvl === "Medium" &&
-                      "bg-neon-orange/10 text-neon-orange border-neon-orange/50 hover:bg-neon-orange/20 hover:shadow-[0_0_30px_rgba(255,170,0,0.5)]",
-                    lvl === "Hard" &&
-                      "bg-neon-pink/10 text-neon-pink border-neon-pink/50 hover:bg-neon-pink/20 hover:shadow-[0_0_30px_rgba(255,0,255,0.5)]"
-                  )}
-                >
-                  {lvl}
-                  <span className="block text-xs mt-1 opacity-70">
-                    {lvl === "Easy" && "Straight path • Wide tracking"}
-                    {lvl === "Medium" && "Curved path • Medium tracking"}
-                    {lvl === "Hard" && "Zigzag path • Blink checkpoints"}
-                  </span>
-                </button>
-              ))}
-            </div>
+            {/* Separator */}
+            <div className="w-48 h-px bg-gradient-to-r from-transparent via-neon-cyan/40 to-transparent" />
 
-            <div className="mt-8 text-center text-sm font-mono text-muted-foreground">
-              <p>Press ESC to pause • Space/Click to blink (Hard mode)</p>
-            </div>
+            {/* Start button */}
+            <button
+              onClick={() => startGame()}
+              className="flex items-center gap-3 px-10 py-4 rounded-xl font-mono font-bold text-lg uppercase tracking-wider glass-panel border border-neon-cyan/30 text-neon-cyan hover:border-neon-cyan/60 hover:shadow-[0_0_40px_rgba(0,255,255,0.3)] transition-all duration-300 cursor-pointer pointer-events-auto"
+            >
+              <Play className="w-5 h-5" /> Start
+            </button>
+
+            <button
+              onClick={() => setGameState("instructions")}
+              className="flex items-center gap-2 text-sm font-mono text-muted-foreground hover:text-foreground transition-colors cursor-pointer pointer-events-auto"
+            >
+              <HelpCircle className="w-4 h-4" /> How to Play
+            </button>
+
+            <p className="text-xs font-mono text-muted-foreground/40 uppercase tracking-[0.3em]">
+              v1.0 — Eye Tracking Interface
+            </p>
           </div>
         </div>
       )}
 
       {/* Pause screen */}
       {gameState === "paused" && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center bg-background/90 backdrop-blur-md z-20">
+        <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/50 backdrop-blur-xl z-20">
           <div className="flex flex-col items-center gap-6">
             <h2 className="text-4xl font-mono font-bold text-neon-orange">PAUSED</h2>
             <div className="flex gap-4">
               <button
                 onClick={() => setGameState("playing")}
-                className="px-6 py-3 rounded-xl font-mono font-bold uppercase tracking-wider bg-neon-cyan/10 text-neon-cyan border-2 border-neon-cyan/50 hover:bg-neon-cyan/20 transition-all cursor-pointer pointer-events-auto"
+                className="px-6 py-3 rounded-xl font-mono font-bold uppercase tracking-wider glass-panel border border-neon-cyan/30 text-neon-cyan hover:border-neon-cyan/60 hover:bg-neon-cyan/10 hover:shadow-[0_0_20px_rgba(0,255,255,0.3)] transition-all cursor-pointer pointer-events-auto"
               >
                 Resume
               </button>
               <button
+                onClick={() => setGameState("finished")}
+                className="px-6 py-3 rounded-xl font-mono font-bold uppercase tracking-wider glass-panel border border-neon-orange/30 text-neon-orange hover:border-neon-orange/60 hover:bg-neon-orange/10 transition-all cursor-pointer pointer-events-auto"
+              >
+                Results
+              </button>
+              <button
                 onClick={() => setGameState("menu")}
-                className="px-6 py-3 rounded-xl font-mono font-bold uppercase tracking-wider bg-secondary text-secondary-foreground border-2 border-border hover:bg-secondary/80 transition-all cursor-pointer pointer-events-auto"
+                className="px-6 py-3 rounded-xl font-mono font-bold uppercase tracking-wider glass-panel border border-white/10 text-secondary-foreground hover:border-white/20 hover:bg-white/5 transition-all cursor-pointer pointer-events-auto"
               >
                 Main Menu
               </button>
             </div>
           </div>
         </div>
+      )}
+
+      {/* Instructions screen */}
+      {gameState === "instructions" && (
+        <InstructionsScreen onBack={() => setGameState("menu")} />
+      )}
+
+      {/* End screen */}
+      {gameState === "finished" && (
+        <EndScreen
+          score={score}
+          accuracy={effectiveAccuracy}
+          blinkStats={blinkStats}
+          onRetry={() => startGame()}
+          onMenu={() => setGameState("menu")}
+        />
       )}
     </div>
   )

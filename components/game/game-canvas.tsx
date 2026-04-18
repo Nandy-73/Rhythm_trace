@@ -25,7 +25,7 @@ export function GameCanvas({
   activeCheckpoint,
 }: GameCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const animationFrameRef = useRef<number>()
+  const animationFrameRef = useRef<number>(0)
   const timeRef = useRef(0)
 
   const drawPath = useCallback(

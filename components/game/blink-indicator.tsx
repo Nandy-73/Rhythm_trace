@@ -55,10 +55,9 @@ export function BlinkIndicator({ shouldBlink, blinkFeedback }: BlinkIndicatorPro
         <div
           className={cn(
             "px-6 py-3 rounded-xl font-mono font-bold text-lg uppercase tracking-widest",
-            "bg-neon-cyan/20 text-neon-cyan",
-            "shadow-[0_0_40px_rgba(0,255,255,0.6)]",
-            "animate-blink-pulse",
-            "border-2 border-neon-cyan/50"
+            "glass-panel text-neon-cyan border border-neon-cyan/40",
+            "shadow-[0_0_40px_rgba(0,255,255,0.5)]",
+            "animate-blink-pulse"
           )}
         >
           Blink Now
@@ -69,16 +68,15 @@ export function BlinkIndicator({ shouldBlink, blinkFeedback }: BlinkIndicatorPro
         <div
           className={cn(
             "px-6 py-3 rounded-xl font-mono font-bold text-lg uppercase tracking-widest",
-            "animate-in zoom-in-95 duration-300",
-            feedbackStyles.bg,
+            "glass-panel animate-in zoom-in-95 duration-300",
             feedbackStyles.text,
             feedbackStyles.shadow,
-            "border-2",
+            "border",
             blinkFeedback === "good"
-              ? "border-neon-green/50"
+              ? "border-neon-green/40"
               : blinkFeedback === "wrong"
-              ? "border-neon-orange/50"
-              : "border-neon-red/50"
+              ? "border-neon-orange/40"
+              : "border-neon-red/40"
           )}
         >
           {feedbackStyles.label}

@@ -3,7 +3,6 @@
 import { AccuracyPanel } from "./accuracy-panel"
 import { RhythmPanel } from "./rhythm-panel"
 import { BlinkIndicator } from "./blink-indicator"
-import { cn } from "@/lib/utils"
 
 interface GameHUDProps {
   accuracy: number
@@ -12,7 +11,7 @@ interface GameHUDProps {
   shouldBlink: boolean
   blinkFeedback: "good" | "wrong" | "missed" | null
   score: number
-  level: string
+  pathProgress: number
 }
 
 export function GameHUD({
@@ -22,60 +21,53 @@ export function GameHUD({
   shouldBlink,
   blinkFeedback,
   score,
-  level,
+  pathProgress,
 }: GameHUDProps) {
   return (
     <div className="absolute inset-0 pointer-events-none z-10">
       {/* Top bar */}
       <div className="absolute top-0 left-0 right-0 flex items-start justify-between p-6">
         {/* Left - Accuracy */}
-        <div className="bg-card/80 backdrop-blur-md rounded-xl p-4 border border-border/50 shadow-[0_0_30px_rgba(0,255,255,0.1)]">
+        <div className="glass-panel rounded-xl p-4 shadow-[0_0_30px_rgba(0,255,255,0.08)]">
           <AccuracyPanel accuracy={accuracy} isOnTrack={isOnTrack} />
         </div>
 
-        {/* Center - Score & Level */}
+        {/* Center - Score */}
         <div className="flex flex-col items-center gap-2">
-          <div className="bg-card/80 backdrop-blur-md rounded-xl px-6 py-3 border border-border/50 shadow-[0_0_30px_rgba(0,255,255,0.1)]">
-            <div className="flex items-center gap-4">
-              <div className="flex flex-col items-center">
-                <span className="text-xs font-mono uppercase tracking-widest text-muted-foreground">
-                  Score
-                </span>
-                <span className="text-2xl font-mono font-bold text-neon-cyan tabular-nums">
-                  {score.toLocaleString()}
-                </span>
-              </div>
-              <div className="w-px h-10 bg-border" />
-              <div className="flex flex-col items-center">
-                <span className="text-xs font-mono uppercase tracking-widest text-muted-foreground">
-                  Level
-                </span>
-                <span
-                  className={cn(
-                    "text-lg font-mono font-bold uppercase",
-                    level === "Easy"
-                      ? "text-neon-green"
-                      : level === "Medium"
-                      ? "text-neon-orange"
-                      : "text-neon-pink"
-                  )}
-                >
-                  {level}
-                </span>
-              </div>
+          <div className="glass-panel rounded-xl px-6 py-3 shadow-[0_0_30px_rgba(0,255,255,0.08)]">
+            <div className="flex flex-col items-center">
+              <span className="text-xs font-mono uppercase tracking-widest text-muted-foreground">
+                Score
+              </span>
+              <span className="text-2xl font-mono font-bold text-neon-cyan tabular-nums">
+                {score.toLocaleString()}
+              </span>
             </div>
           </div>
         </div>
 
         {/* Right - Rhythm */}
-        <div className="bg-card/80 backdrop-blur-md rounded-xl p-4 border border-border/50 shadow-[0_0_30px_rgba(0,255,255,0.1)]">
+        <div className="glass-panel rounded-xl p-4 shadow-[0_0_30px_rgba(0,255,255,0.08)]">
           <RhythmPanel isGoodRhythm={isGoodRhythm} />
         </div>
+      </div>
+
+      {/* Progress bar */}
+      <div className="absolute bottom-0 left-0 right-0 h-1 bg-white/5">
+        <div
+          className="h-full bg-gradient-to-r from-neon-green via-neon-cyan to-neon-pink transition-all duration-300"
+          style={{ width: `${pathProgress * 100}%` }}
+        />
       </div>
 
       {/* Bottom center - Blink indicator */}
       <div className="absolute bottom-8 left-1/2 -translate-x-1/2">
         <BlinkIndicator shouldBlink={shouldBlink} blinkFeedback={blinkFeedback} />
+      </div>
+
+      {/* ESC hint */}
+      <div className="absolute bottom-4 right-6 text-[10px] font-mono text-muted-foreground/40 uppercase tracking-widest">
+        ESC — pause
       </div>
 
       {/* Corner decorations */}
